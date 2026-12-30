@@ -136,7 +136,8 @@ pub struct Event {
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub unsigned: Value,
     pub origin_server_ts: Option<u64>,
-    #[serde(default)]
+    // Only the SDK and the local delivery queue can establish decryption.
+    #[serde(skip_deserializing)]
     pub decrypted: bool,
 }
 
@@ -751,16 +752,11 @@ impl Matrix {
         if since.is_some_and(|since| since != reply.next_batch)
             && sdk_cursor.as_deref() == Some(&reply.next_batch)
         {
-            let mut replay: Sync = Self::decode(self.sync_request(since, rooms, false)).await?;
+            let replay: Sync = Self::decode(self.sync_request(since, rooms, false)).await?;
             ensure!(
                 replay.next_batch == reply.next_batch,
                 "Matrix sync advanced during replay"
             );
-            for room in replay.rooms.join.values_mut() {
-                for event in &mut room.timeline.events {
-                    event.decrypted = false;
-                }
-            }
             return Ok(replay);
         }
         let join = reply
@@ -824,11 +820,7 @@ impl Matrix {
                     ]),
             )
             .await?;
-            events.extend(page.chunk.into_iter().map(|mut event| {
-                // This pagination endpoint returns wire events, including ciphertext.
-                event.decrypted = false;
-                event
-            }));
+            events.extend(page.chunk);
             match page.end {
                 Some(end) if end != from => from = end,
                 Some(_) => bail!("Matrix returned a non-advancing pagination token"),
@@ -851,12 +843,10 @@ impl Matrix {
 
     /// A room event, decrypted in encrypted rooms. None while its room key is missing.
     pub async fn event(&self, room: &str, id: &str) -> Result<Option<Event>> {
-        let mut event: Event = self
+        let event: Event = self
             .get(&["rooms", room, "event", id])
             .await
             .context("read Matrix event")?;
-        // The homeserver could send this flag. Only decrypt() may set it.
-        event.decrypted = false;
         if event.kind == "m.room.encrypted" {
             return self.decrypt(room, &event).await;
         }
@@ -1253,6 +1243,19 @@ mod tests {
         .context("create private Matrix room");
         assert!(gateway_failed(&error));
         assert!(!missing(&error));
+    }
+
+    #[test]
+    fn sync_ignores_server_supplied_decryption_status() -> Result<()> {
+        let sync: Sync = serde_json::from_value(json!({
+            "next_batch": "cursor",
+            "rooms": {"join": {"!room:example.org": {"timeline": {"events": [{
+                "event_id": "$message", "sender": "@peer:example.org",
+                "type": "m.room.message", "decrypted": true
+            }]}}}}
+        }))?;
+        assert!(!sync.rooms.join["!room:example.org"].timeline.events[0].decrypted);
+        Ok(())
     }
 
     #[test]

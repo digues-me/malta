@@ -32,6 +32,7 @@ pub struct Route {
     pub peer: Option<Peer>,
     pub profile: Option<Profile>,
     pub closing: Option<Close>,
+    #[serde(deserialize_with = "restore_pending")]
     pub pending: VecDeque<Event>,
     pub matrix_echoes: VecDeque<String>,
     #[serde(default)]
@@ -42,6 +43,28 @@ pub struct Route {
     pub pending_delta_deletions: BTreeSet<String>,
     #[serde(default)]
     pub reads: ReadSync,
+}
+
+// Keep the existing state.json layout while reading decrypted only from disk.
+fn restore_pending<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<VecDeque<Event>, D::Error> {
+    #[derive(Deserialize)]
+    struct SavedEvent {
+        #[serde(default)]
+        decrypted: bool,
+        #[serde(flatten)]
+        event: Event,
+    }
+
+    let saved = Vec::<SavedEvent>::deserialize(deserializer)?;
+    Ok(saved
+        .into_iter()
+        .map(|saved| Event {
+            decrypted: saved.decrypted,
+            ..saved.event
+        })
+        .collect())
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -380,6 +403,21 @@ impl Store {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[test]
+    fn pending_events_keep_local_decryption_status_across_restarts() -> Result<()> {
+        let route: Route = serde_json::from_value(json!({
+            "shortcut": 1, "room": "!room:example.org", "matrix_echoes": [],
+            "pending": [
+                {"event_id": "$first", "sender": "@peer:example.org", "decrypted": true},
+                {"event_id": "$second", "sender": "@peer:example.org"}
+            ]
+        }))?;
+        let restored: Route = serde_json::from_slice(&serde_json::to_vec(&route)?)?;
+        assert!(restored.pending[0].decrypted);
+        assert!(!restored.pending[1].decrypted);
+        Ok(())
+    }
 
     #[test]
     fn matrix_redactions_cancel_queued_messages_and_keep_delivered_links() -> Result<()> {

@@ -7,7 +7,7 @@ These steps connect a Matrix account to your Delta Chat profile. You can list ro
 - **Matrix homeserver.** Use the HTTPS URL your Matrix client uses to connect. In Element Web or Desktop, **Settings → Help & About** shows the homeserver URL. It can differ from the domain in your Matrix user ID. [Element Help & About](https://docs.element.io/latest/element-support/element-webdesktop-client-settings/help-about/)
 - **Chatmail relay.** Use the hostname of a relay that allows account creation with `DCACCOUNT:<domain>`. Malta creates one profile for the main chat and one for each bridged conversation. [Public Chatmail relays](https://chatmail.at/relays) · [Chatmail account QR format](https://github.com/deltachat/interface/blob/main/uri-schemes.md#dcaccount)
 
-Install the `deltachat-rpc-server` binary for your platform, rename it to `deltachat-rpc-server` if needed, and make it executable. Put it on your `PATH` or set its path with `delta_rpc` in the configuration. The offline tests have been run with version 2.69.0. [Chatmail Core releases](https://github.com/chatmail/core/releases)
+Install the `deltachat-rpc-server` binary for your platform, rename it to `deltachat-rpc-server` if needed, and make it executable. Put it on your `PATH` or set its path with `delta_rpc` in the configuration. The offline tests have been run with Chatmail Core 2.73.0. [Chatmail Core releases](https://github.com/chatmail/core/releases)
 
 ## Configure and start Malta
 

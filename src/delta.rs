@@ -16,6 +16,12 @@ use tokio::time::timeout;
 const SELF_CONTACT: u32 = 1;
 const OUT_MDN_RCVD: u32 = 28;
 
+// Core removed both RPC flags when it dropped unencrypted messaging.
+// Older servers still supply them, and explicit false values must block forwarding.
+fn encrypted_by_default() -> bool {
+    true
+}
+
 pub struct Delta {
     child: Child,
     input: ChildStdin,
@@ -35,6 +41,7 @@ pub struct Message {
     state: u32,
     pub text: String,
     pub is_info: bool,
+    #[serde(default = "encrypted_by_default")]
     pub show_padlock: bool,
     pub view_type: String,
     pub download_state: String,
@@ -154,6 +161,7 @@ enum EventKind {
 #[serde(rename_all = "camelCase")]
 struct Chat {
     chat_type: String,
+    #[serde(default = "encrypted_by_default")]
     is_encrypted: bool,
     contact_ids: Vec<u32>,
 }
@@ -485,6 +493,29 @@ fn primary_key_packet(packet: &[u8]) -> Option<&[u8]> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn encryption_flags_across_core_versions() -> Result<()> {
+        let mut message = json!({
+            "kind": "message", "id": 10, "chatId": 3, "fromId": 12,
+            "state": 10, "text": "hello", "isInfo": false, "viewType": "Text",
+            "downloadState": "Done", "isEdited": false
+        });
+        let mut chat = json!({"chatType": "Single", "contactIds": [12]});
+        for flag in [None, Some(false), Some(true)] {
+            if let Some(value) = flag {
+                message["showPadlock"] = json!(value);
+                chat["isEncrypted"] = json!(value);
+            }
+            let MessageResult::Message(decoded) = serde_json::from_value(message.clone())? else {
+                bail!("expected a message");
+            };
+            let info: Chat = serde_json::from_value(chat.clone())?;
+            assert_eq!(decoded.show_padlock, flag.unwrap_or(true));
+            assert_eq!(info.is_encrypted, flag.unwrap_or(true));
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "requires deltachat-rpc-server on PATH"]
     async fn offline_profile_round_trip() -> Result<()> {
@@ -540,6 +571,10 @@ mod tests {
         let chat: u32 = delta
             .call("create_chat_by_contact_id", json!([account, 1]))
             .await?;
+        let info: Chat = delta
+            .call("get_full_chat_by_id", json!([account, chat]))
+            .await?;
+        assert!(info.is_encrypted);
         let msg_id = delta
             .send_message(account, chat, json!({"text": "offline message"}))
             .await?;
